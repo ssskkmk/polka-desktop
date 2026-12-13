@@ -1,5 +1,5 @@
 (()=>{
- const defaults={design:'ide',placement:'center',clipboardFilter:'all',scale:1,theme:'dark',accent:'#3574f0',shortcut:{ctrl:false,alt:true,shift:false,meta:false,code:'KeyV',label:'Alt+V'}};
+ const defaults={design:'glass',placement:'center',clipboardFilter:'all',scale:1,theme:'dark',accent:'#3574f0',shortcut:{ctrl:false,alt:true,shift:false,meta:false,code:'KeyV',label:'Alt+V'}};
  const palette=[['#3574f0','Синий'],['#7e6bf1','Фиолетовый'],['#c760a4','Розовый'],['#d78735','Оранжевый'],['#4a976c','Зелёный'],['#249ba7','Бирюзовый']];
  const themes={dark:{bg:'#1e1f22',panel:'#2b2d30',tool:'#25262a',line:'#393b40',text:'#dfe1e5',muted:'#9da0a8',dim:'#777c85',hover:'#35373c',card:'#292b30',thumb:'#33363d',field:'#23252a',border:'#4e5157'},gray:{bg:'#303236',panel:'#3b3d42',tool:'#35373c',line:'#53565e',text:'#f0f1f3',muted:'#bec1c8',dim:'#a0a5ae',hover:'#484b52',card:'#3a3d43',thumb:'#464a52',field:'#32353b',border:'#646974'},light:{bg:'#f7f8fa',panel:'#ffffff',tool:'#f0f1f4',line:'#d9dce3',text:'#252830',muted:'#606773',dim:'#727b89',hover:'#e9ecf2',card:'#ffffff',thumb:'#edf0f5',field:'#f4f6f9',border:'#bbc1cc'}};
  const headerObserver=new ResizeObserver(()=>document.documentElement.style.setProperty('--shelf-header-height',document.querySelector('header').offsetHeight+'px'));headerObserver.observe(document.querySelector('header'));
@@ -12,7 +12,7 @@
  const initialScale=Number(new URLSearchParams(location.hash.split('&').slice(1).join('&')).get('scale'));if(initialScale>=.7&&initialScale<=1.3)attachBoxApplyEffectiveScale(initialScale);
  function apply(value,resize=true){
   const scale=typeof value?.scale==='number'&&Number.isFinite(value.scale)?Math.max(.7,Math.min(1.3,value.scale)):1;
-  settings={design:value?.design==='glass'?'glass':'ide',placement:['left','right'].includes(value?.placement)?value.placement:'center',clipboardFilter:value?.clipboardFilter||'all',scale,theme:themes[value?.theme]?value.theme:'dark',accent:palette.some(([color])=>color===value?.accent)?value.accent:defaults.accent,shortcut:value?.shortcut||defaults.shortcut};
+  settings={design:value?.design==='ide'?'ide':defaults.design,placement:['left','right'].includes(value?.placement)?value.placement:'center',clipboardFilter:value?.clipboardFilter||'all',scale,theme:themes[value?.theme]?value.theme:'dark',accent:palette.some(([color])=>color===value?.accent)?value.accent:defaults.accent,shortcut:value?.shortcut||defaults.shortcut};
   if(!scaleGesture){el('panel-scale').value=String(Math.round(scale*100));el('panel-scale-value').value=Math.round(scale*100)+'%'}
   document.body.classList.toggle('side-panel',settings.placement!=='center');document.body.dataset.placement=settings.placement;
   for(const button of document.querySelectorAll('[data-placement]'))button.setAttribute('aria-pressed',String(button.dataset.placement===settings.placement));

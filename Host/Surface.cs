@@ -26,7 +26,7 @@ internal sealed partial class Shelf {
   else shadow.HideShadow();
   SyncSnow();
  }
- string design="ide",theme="dark";
+ string design="glass",theme="dark";
  Rectangle destination;
  int motionId,corner;
  bool disappearing;

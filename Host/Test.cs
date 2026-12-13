@@ -16,6 +16,8 @@ internal sealed partial class Shelf {
    await web.CoreWebView2.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,f);
   }
   await Check("shelfItems?.ready");
+  await Check("document.documentElement.dataset.design==='glass'");
+  if(design!="glass"||corner!=22)throw new Exception("Default glass theme");
   RegisterOpening(new JsonObject{["alt"]=true,["shift"]=true,["ctrl"]=true,["code"]="KeyV"});
   if(!UnregisterHotKey(Handle,opening))throw new Exception("Hotkey");
   opening=0;
