@@ -48,5 +48,23 @@ mkdir "$tmp/Polka-macOS"
 mv "$app" "$tmp/Polka-macOS/"
 cp -R demo "$tmp/Polka-macOS/"
 cp Mac/README.md "$tmp/Polka-macOS/Инструкция.txt"
-ditto -c -k --keepParent "$tmp/Polka-macOS" dist/Polka-macOS.zip
-unzip -tq dist/Polka-macOS.zip
+python3 - "$tmp/Polka-macOS" <<'PY'
+from pathlib import Path
+import sys, zipfile
+folder = Path(sys.argv[1])
+archive = Path("dist/Polka-macOS.zip")
+with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as z:
+    for path in sorted(folder.rglob("*")):
+        if path.is_file():
+            z.write(path, path.relative_to(folder.parent).as_posix())
+with zipfile.ZipFile(archive) as z:
+    assert z.testzip() is None
+    assert "Polka-macOS/Инструкция.txt" in z.namelist()
+    assert "Polka-macOS/demo/Программа/Расписание.csv" in z.namelist()
+PY
+ditto -x -k dist/Polka-macOS.zip "$tmp/check"
+checked="$tmp/check/Polka-macOS/Polka.app"
+codesign --verify --strict "$checked"
+test -x "$checked/Contents/MacOS/Polka"
+test -f "$tmp/check/Polka-macOS/Инструкция.txt"
+"$checked/Contents/MacOS/Polka" --test

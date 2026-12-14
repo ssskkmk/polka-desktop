@@ -87,10 +87,18 @@ final class Polka:NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKNav
         let b = store.root.appendingPathComponent("memo.txt")
         try Data("10:00".utf8).write(to:a)
         try Data("09:50".utf8).write(to:b)
-        guard board.writeObjects([a as NSURL,b as NSURL]),
+        let pair = [try store.item(a),try store.item(b)]
+        let template = try store.kit(["name":"Участникам","files":pair])
+        let persisted = try Store(store.root)
+        let stored = try persisted.checked(persisted.kits.first?["files"] as? [Row] ?? [])
+        guard stored.count==2, try Data(contentsOf:url(stored[0])) == Data("10:00".utf8),
+              try Data(contentsOf:url(stored[1])) == Data("09:50".utf8),
+              board.writeObjects(stored.map{url($0) as NSURL}),
               let items = board.readObjects(forClasses:[NSURL.self],options:[.urlReadingFileURLsOnly:true]) as? [URL],
               items.map({$0.lastPathComponent}) == ["schedule.csv","memo.txt"] else {throw fail("Two files on private pasteboard")}
-        print("PASS: file URLs on private pasteboard")
+        store.kits.removeAll{$0["id"] as? String == template["id"] as? String}
+        try store.save()
+        print("PASS: two saved file copies on private pasteboard")
         let kit = try store.kit(["name":"Проверка","files":[t]])
         store.clips = []
         try store.prune()
@@ -249,4 +257,3 @@ let delegate = Polka()
 app.setActivationPolicy(.accessory)
 app.delegate = delegate
 app.run()
-
