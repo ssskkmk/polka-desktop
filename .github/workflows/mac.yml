@@ -1,0 +1,23 @@
+name: Build macOS
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'Mac/**'
+      - 'extension/**'
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: bash Mac/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Polka-macOS
+          path: dist/Polka-macOS.zip
+          if-no-files-found: error
