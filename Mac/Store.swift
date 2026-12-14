@@ -53,8 +53,8 @@ final class Store {
     func prune() throws {
         let before = clips
         clips = Array(before.filter{stamp($0) >= since}.prefix(300))
-        let paths = Set(clips.map{url($0).path})
-        for u in try fm.contentsOfDirectory(at:cache,includingPropertiesForKeys:nil) where !paths.contains(u.path) && UUID(uuidString:u.deletingPathExtension().lastPathComponent) != nil {
+        let paths = Set(clips.map{url($0).lastPathComponent})
+        for u in try fm.contentsOfDirectory(at:cache,includingPropertiesForKeys:nil) where !paths.contains(u.lastPathComponent) && UUID(uuidString:u.deletingPathExtension().lastPathComponent) != nil {
             try? fm.removeItem(at:u)
         }
         if before.count != clips.count {try save()}
@@ -119,4 +119,5 @@ final class Store {
         } catch {kits = old;try? fm.removeItem(at:dir);throw error}
     }
 }
+
 

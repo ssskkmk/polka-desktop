@@ -80,6 +80,17 @@ final class Polka:NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKNav
     func selfTest() throws {
         let t = try store.snapshot(Data("Полка".utf8),text:"Полка")
         try store.add([t])
+        guard store.clips.count == 1, fm.fileExists(atPath:url(t).path) else {throw fail("Lost active snapshot")}
+        let board = NSPasteboard.withUniqueName()
+        defer {board.releaseGlobally()}
+        let a = store.root.appendingPathComponent("schedule.csv")
+        let b = store.root.appendingPathComponent("memo.txt")
+        try Data("10:00".utf8).write(to:a)
+        try Data("09:50".utf8).write(to:b)
+        guard board.writeObjects([a as NSURL,b as NSURL]),
+              let items = board.readObjects(forClasses:[NSURL.self],options:[.urlReadingFileURLsOnly:true]) as? [URL],
+              items.map({$0.lastPathComponent}) == ["schedule.csv","memo.txt"] else {throw fail("Two files on private pasteboard")}
+        print("PASS: file URLs on private pasteboard")
         let kit = try store.kit(["name":"Проверка","files":[t]])
         store.clips = []
         try store.prune()
@@ -238,3 +249,4 @@ let delegate = Polka()
 app.setActivationPolicy(.accessory)
 app.delegate = delegate
 app.run()
+
