@@ -30,7 +30,9 @@ final class Polka:NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKNav
     var layout:Row = [:]
     var lastClean = now
     var loaded = false
-    var openingSettings = false
+    let access = AccessModel()
+    var guideWindow:Panel?
+    var configuring = false
     var warning = ""
     var dragEvent:NSEvent?
     func applicationDidFinishLaunching(_ note:Notification) {
@@ -134,7 +136,7 @@ final class Polka:NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKNav
                     }
                 }
             }
-        } else if !openingSettings && !CommandLine.arguments.contains("--tray") {toggle()}
+        } else if guideWindow == nil && !CommandLine.arguments.contains("--tray") {toggle()}
     }
     func webView(_ view:WKWebView,decidePolicyFor action:WKNavigationAction,decisionHandler:@escaping(WKNavigationActionPolicy)->Void) {
         let ok = action.request.url?.standardizedFileURL == Bundle.main.resourceURL?.appendingPathComponent("ui/panel.html").standardizedFileURL
@@ -164,7 +166,7 @@ final class Polka:NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKNav
     @objc func quit(){NSApp.terminate(nil)}
     @objc func toggle(){
         guard loaded else {return}
-        openingSettings = false
+        if guideWindow != nil {permissions();return}
         if panel.isVisible && panel.isKeyWindow {dismiss();return}
         remember()
         _ = resize()
@@ -185,6 +187,7 @@ final class Polka:NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKNav
         }
     }
     func hot(_ id:Int){
+        if guideWindow != nil {permissions();return}
         if id==0 {toggle();return}
         guard store.kits.indices.contains(id-1) else {return}
         remember()
@@ -192,8 +195,10 @@ final class Polka:NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKNav
         catch {warning = error.localizedDescription;if !panel.isVisible {toggle()} else {post(["errorText":warning])}}
     }
     func poll(){
+        if guideWindow != nil {refreshAccess();return}
         do {
             if now-lastClean > 60000 {lastClean = now;try store.prune()}
+            guard historyEnabled else {return}
             let n = board.changeCount
             guard seq != n else {return}
             seq = n
@@ -236,7 +241,7 @@ final class Polka:NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKNav
         let change = seq
         dismiss()
         target?.activate(options:[])
-        guard let app = target, !app.isTerminated, AXIsProcessTrusted() else {
+        guard let app = target, !app.isTerminated, autoEnabled, AXIsProcessTrusted() else {
             manualHint()
             return
         }

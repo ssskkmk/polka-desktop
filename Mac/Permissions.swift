@@ -1,46 +1,120 @@
 import Cocoa
+import SwiftUI
 
 extension Polka {
     var downloadsEnabled:Bool { store.state["showDownloads"] as? Bool ?? true }
-    var setupSeen:Bool { store.state["permissionsGuide"] as? Bool ?? false }
+    var historyEnabled:Bool { store.state["historyEnabled"] as? Bool ?? true }
+    var autoEnabled:Bool { store.state["autoPaste"] as? Bool ?? true }
+    var setupSeen:Bool { store.state["welcomeV2"] as? Bool ?? false }
 
-    func guide(trusted:Bool) -> NSAlert {
-        let alert = NSAlert()
-        alert.messageText = trusted ? "Автоматическая вставка доступна" : "Как вставлять из Полки?"
-        let intro = trusted
-          ? "Polka уже может нажимать ⌘V в выбранном приложении. Чтобы отозвать доступ, откройте настройки."
-          : "Для автоматического нажатия ⌘V включите Polka в разделе «Конфиденциальность и безопасность» → «Универсальный доступ». Если её нет в списке, нажмите «+» и выберите Polka.app в «Программах».\n\nБез разрешения выберите карточку и нажмите ⌘V сами."
-        alert.informativeText = intro + "\n\nПока Полка работает, она хранит историю копирования на этом Mac. Если система спросит о чтении буфера, оно нужно для истории. Открыть Полку можно через ⌥V или значок в строке меню."
-        let choice = NSButton(checkboxWithTitle:"Показывать файлы из «Загрузок»",target:nil,action:nil)
-        choice.state = downloadsEnabled ? .on : .off
-        choice.sizeToFit()
-        alert.accessoryView = choice
-        alert.addButton(withTitle: trusted ? "Готово" : "Открыть настройки")
-        alert.addButton(withTitle: trusted ? "Открыть настройки" : "Вставлять вручную")
-        return alert
+    func guideView() -> NSView {
+        let v = Welcome(model:access,start:{[weak self] in self?.requestAccess()},
+                        proceed:{[weak self] in self?.access.automatic = false; self?.finishSetup()},
+                        close:{[weak self] in self?.quit()})
+        return NSHostingView(rootView:v)
     }
-
     @objc func permissions() {
+        if let w = guideWindow {NSApp.activate(ignoringOtherApps:true);w.makeKeyAndOrderFront(nil);return}
         if loaded {dismiss()}
         remember()
+        access.automatic = autoEnabled
+        access.downloads = downloadsEnabled
+        access.history = historyEnabled
+        access.trusted = AXIsProcessTrusted()
+        access.waiting = false
+        let w = Panel(contentRect:NSRect(x:0,y:0,width:536,height:570),styleMask:[.borderless],backing:.buffered,defer:false)
+        guideWindow = w
+        w.isReleasedWhenClosed = false
+        w.title = "Разрешения Полки"
+        w.backgroundColor = .clear
+        w.isOpaque = false
+        w.hasShadow = true
+        w.hidesOnDeactivate = false
+        w.isMovableByWindowBackground = true
+        w.contentView = guideView()
+        w.center()
         NSApp.activate(ignoringOtherApps:true)
-        let trusted = AXIsProcessTrusted()
-        let dialog = guide(trusted:trusted)
-        let response = dialog.runModal()
-        store.state["permissionsGuide"] = true
-        store.state["showDownloads"] = (dialog.accessoryView as? NSButton)?.state == .on
-        do {try store.save()} catch {NSAlert(error:error).runModal()}
-        let settingsRequested = trusted ? response == .alertSecondButtonReturn : response == .alertFirstButtonReturn
-        if settingsRequested {
-            openingSettings = true
+        w.makeKeyAndOrderFront(nil)
+    }
+
+    func requestAccess() {
+        guard guideWindow != nil, !configuring else {return}
+        access.trusted = AXIsProcessTrusted()
+        if access.automatic && !access.trusted {
+            access.waiting = true
             let link = URL(string:"x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!
             if !NSWorkspace.shared.open(link) {
                 let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
                 _ = AXIsProcessTrustedWithOptions([key:true] as CFDictionary)
             }
-        } else if loaded {
-            toggle()
+            return
         }
+        finishSetup()
+    }
+
+    func refreshAccess() {
+        guard guideWindow != nil, access.waiting, !configuring, AXIsProcessTrusted() else {return}
+        access.trusted = true
+        access.waiting = false
+        NSApp.activate(ignoringOtherApps:true)
+        guideWindow?.makeKeyAndOrderFront(nil)
+        finishSetup()
+    }
+
+    func finishSetup() {
+        guard let w = guideWindow,!configuring else {return}
+        configuring = true
+        defer {configuring = false}
+        let old = store.state
+        store.state["welcomeV2"] = true
+        store.state["historyEnabled"] = access.history
+        store.state["showDownloads"] = access.downloads
+        store.state["autoPaste"] = access.automatic
+        do {try store.save()} catch {
+            store.state = old
+            NSAlert(error:error).runModal()
+            return
+        }
+        if access.history {
+            // Let macOS ask for access without saving anything copied before setup.
+            _ = board.pasteboardItems?.count
+            seq = board.changeCount
+        }
+        if access.downloads, let dir = fm.urls(for:.downloadsDirectory,in:.userDomainMask).first {
+            do {_ = try fm.contentsOfDirectory(at:dir,includingPropertiesForKeys:nil,options:.skipsHiddenFiles)}
+            catch {
+                if let url = URL(string:"x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders") {
+                    NSWorkspace.shared.open(url)
+                }
+                warning = "Разрешите Polka доступ к «Загрузкам» в разделе «Файлы и папки»."
+            }
+        }
+        w.orderOut(nil)
+        guideWindow = nil
+        if loaded && warning.isEmpty {toggle()}
+    }
+
+    func checkGuide() throws {
+        guard !setupSeen else {throw fail("Expected setup on first launch")}
+        let preview = guideView()
+        preview.frame = NSRect(x:0,y:0,width:536,height:570)
+        preview.layoutSubtreeIfNeeded()
+        guard preview.fittingSize.width <= 537,preview.fittingSize.height <= 571 else {throw fail("Guide layout")}
+        if let output = ProcessInfo.processInfo.environment["POLKA_GUIDE_PREVIEW"],
+           let rep = preview.bitmapImageRepForCachingDisplay(in:preview.bounds) {
+            preview.cacheDisplay(in:preview.bounds,to:rep)
+            try rep.representation(using:.png,properties:[:])?.write(to:URL(fileURLWithPath:output))
+        }
+        store.state["welcomeV2"] = true
+        store.state["showDownloads"] = false
+        store.state["autoPaste"] = false
+        store.state["historyEnabled"] = false
+        try store.save()
+        let restored = try Store(store.root)
+        guard restored.state["welcomeV2"] as? Bool == true,
+              restored.state["showDownloads"] as? Bool == false,
+              !historyEnabled, !autoEnabled else {throw fail("Setup persistence")}
+        print("PASS: welcome view, opt-outs, preferences")
     }
 
     func manualHint(){
@@ -55,15 +129,5 @@ extension Polka {
         }
     }
 
-    func checkGuide() throws {
-        guard !setupSeen, guide(trusted:false).buttons.last?.title == "Вставлять вручную",
-              guide(trusted:true).buttons.first?.title == "Готово" else {throw fail("Permissions guide")}
-        store.state["permissionsGuide"] = true
-        store.state["showDownloads"] = false
-        try store.save()
-        let restored = try Store(store.root)
-        guard restored.state["permissionsGuide"] as? Bool == true,
-              restored.state["showDownloads"] as? Bool == false else {throw fail("Permissions not saved")}
-        print("PASS: permission guide, manual fallback, preferences")
-    }
+
 }

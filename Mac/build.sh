@@ -43,9 +43,10 @@ lipo -create "$tmp/arm64" "$tmp/x86_64" -output "$bin/Polka"
 codesign --force --sign - "$app"
 codesign --verify --strict "$app"
 lipo -archs "$bin/Polka"
-"$bin/Polka" --test
+POLKA_GUIDE_PREVIEW="$tmp/Welcome.png" "$bin/Polka" --test
 mkdir "$tmp/Polka-macOS"
 mv "$app" "$tmp/Polka-macOS/"
+if [ -s "$tmp/Welcome.png" ]; then cp "$tmp/Welcome.png" "$tmp/Polka-macOS/Welcome.png"; fi
 cp -R demo "$tmp/Polka-macOS/"
 cp Mac/README.md "$tmp/Polka-macOS/Инструкция.txt"
 python3 - "$tmp/Polka-macOS" <<'PY'
