@@ -18,6 +18,9 @@ for p in [ui/'panel.html',ui/'panel.js',ui/'customization.js']:
     s=p.read_text()
     for a,b in [('<body>','<link rel="stylesheet" href="mac.css"><body>'),('Проводник','Finder'),('Ctrl+C','⌘C'),('Windows','macOS'),('Win+','⌘+'),('Alt+','⌥+'),('<script src="desktop.js">','<script src="mac.js"></script><script src="desktop.js">')]:
         s=s.replace(a,b)
+    if p.name == "panel.js":
+        s=s.replace("render('downloads',shelfItems.downloads);","render('downloads',shelfItems.downloads);window.polkaAccess(shelfItems);")
+        s=s.replace("else status(r.ready?", "else if(r.manual)status('Выберите карточку, затем нажмите ⌘V в нужном окне');else status(r.ready?")
     p.write_text(s)
 PY
 cat > "$app/Contents/Info.plist" <<'PLIST'
@@ -28,7 +31,7 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>CFBundleExecutable</key><string>Polka</string>
 <key>CFBundleIdentifier</key><string>com.ssskkmk.polka.desktop</string>
 <key>CFBundleShortVersionString</key><string>2.0.0</string>
-<key>CFBundleVersion</key><string>10</string>
+<key>CFBundleVersion</key><string>11</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>LSUIElement</key><true/>
@@ -43,10 +46,9 @@ lipo -create "$tmp/arm64" "$tmp/x86_64" -output "$bin/Polka"
 codesign --force --sign - "$app"
 codesign --verify --strict "$app"
 lipo -archs "$bin/Polka"
-POLKA_GUIDE_PREVIEW="$tmp/Welcome.png" "$bin/Polka" --test
+"$bin/Polka" --test
 mkdir "$tmp/Polka-macOS"
 mv "$app" "$tmp/Polka-macOS/"
-if [ -s "$tmp/Welcome.png" ]; then cp "$tmp/Welcome.png" "$tmp/Polka-macOS/Welcome.png"; fi
 cp -R demo "$tmp/Polka-macOS/"
 cp Mac/README.md "$tmp/Polka-macOS/Инструкция.txt"
 python3 - "$tmp/Polka-macOS" <<'PY'

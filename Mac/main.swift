@@ -30,9 +30,12 @@ final class Polka:NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKNav
     var layout:Row = [:]
     var lastClean = now
     var loaded = false
-    let access = AccessModel()
-    var guideWindow:Panel?
-    var configuring = false
+    var waitingForPaste = false
+    var downloadsChecked = false
+    var waitingForDownloads = false
+    var lastProbe:Double = 0
+    var probingDownloads = false
+    var downloadsDenied = false
     var warning = ""
     var dragEvent:NSEvent?
     func applicationDidFinishLaunching(_ note:Notification) {
@@ -45,16 +48,16 @@ final class Polka:NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKNav
                 status = NSStatusBar.system.statusItem(withLength:NSStatusItem.squareLength)
                 status.button?.image = NSImage(systemSymbolName:"tray.full",accessibilityDescription:"Полка файлов")
                 let menu = NSMenu()
-                for (title,action) in [("Открыть полку",#selector(toggle)),("Разрешения…",#selector(permissions)),("Выход",#selector(quit))] {
+                for (title,action) in [("Открыть полку",#selector(toggle)),("Выход",#selector(quit))] {
+                    if title == "Выход" {menu.addItem(.separator());addOptions(menu);menu.addItem(.separator())}
                     let it = menu.addItem(withTitle:title,action:action,keyEquivalent:"")
                     it.target = self
                 }
                 status.menu = menu
-                if !setupSeen {permissions()}
                 keys.callback = { [weak self] id in self?.hot(id) }
                 do {try bindings()} catch {warning = error.localizedDescription}
                 seq = board.changeCount
-                Timer.scheduledTimer(withTimeInterval:0.35,repeats:true){[weak self] _ in self?.poll()}
+                RunLoop.main.add(Timer(timeInterval:0.35,repeats:true){[weak self] _ in self?.poll()},forMode:.common)
             }
             panel = Panel(contentRect:NSRect(x:0,y:0,width:1120,height:300),styleMask:[.borderless],backing:.buffered,defer:false)
             panel.isOpaque = false
@@ -82,7 +85,6 @@ final class Polka:NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKNav
         } catch {if testing {print(error);exit(1)};NSAlert(error:error).runModal();NSApp.terminate(nil)}
     }
     func selfTest() throws {
-        try checkGuide()
         let t = try store.snapshot(Data("Полка".utf8),text:"Полка")
         try store.add([t])
         guard store.clips.count == 1, fm.fileExists(atPath:url(t).path) else {throw fail("Lost active snapshot")}
@@ -120,12 +122,12 @@ final class Polka:NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKNav
     func webView(_ view:WKWebView,didFinish navigation:WKNavigation!) {
         loaded = true
         if testing {
-            panel.orderFrontRegardless()
+            do {try checkTransition()} catch {print(error);exit(1)}
             DispatchQueue.main.asyncAfter(deadline:.now()+3) {
                 self.web.evaluateJavaScript("JSON.stringify([document.documentElement.dataset.design,document.querySelectorAll('#clips .card').length,typeof loadTemplates,document.getElementById('status').textContent])"){v,e in
                     let result = v as? String ?? ""
                     print("WebKit:",result,e as Any)
-                    guard result.hasPrefix("[\"glass\",1,\"function\"") else {exit(1)}
+                    guard result.hasPrefix("[\"glass\",1,\"function\""), result.contains("⌘V") else {exit(1)}
                     self.web.evaluateJavaScript("el('templates-toggle').click()")
                     DispatchQueue.main.asyncAfter(deadline:.now()+1){
                         self.web.evaluateJavaScript("templates.length === 1 && !el('templates-workspace').hidden && drawerOffset===0 && getComputedStyle(document.documentElement).getPropertyValue('--mac-surface').trim().length>0"){ok,_ in
@@ -136,7 +138,7 @@ final class Polka:NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKNav
                     }
                 }
             }
-        } else if guideWindow == nil && !CommandLine.arguments.contains("--tray") {toggle()}
+        } else if !CommandLine.arguments.contains("--tray") {remember();showPanel()}
     }
     func webView(_ view:WKWebView,decidePolicyFor action:WKNavigationAction,decisionHandler:@escaping(WKNavigationActionPolicy)->Void) {
         let ok = action.request.url?.standardizedFileURL == Bundle.main.resourceURL?.appendingPathComponent("ui/panel.html").standardizedFileURL
@@ -166,18 +168,21 @@ final class Polka:NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKNav
     @objc func quit(){NSApp.terminate(nil)}
     @objc func toggle(){
         guard loaded else {return}
-        if guideWindow != nil {permissions();return}
         if panel.isVisible && panel.isKeyWindow {dismiss();return}
         remember()
+        showPanel()
+    }
+    func showPanel(){
         _ = resize()
         NSApp.activate(ignoringOtherApps:true)
         panel.makeKeyAndOrderFront(nil)
+        panel.orderFrontRegardless()
         panel.makeFirstResponder(web)
         post(["open":true,"enter":true,"winterVisible":true])
         if !warning.isEmpty {post(["errorText":warning]);warning = ""}
     }
     func remember(){
-        if let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier != ProcessInfo.processInfo.processIdentifier {target = app}
+        if let app = NSWorkspace.shared.frontmostApplication, app.bundleIdentifier != "com.apple.systempreferences", app.processIdentifier != ProcessInfo.processInfo.processIdentifier {target = app}
     }
     func bindings() throws {
         keys.reset()
@@ -187,7 +192,6 @@ final class Polka:NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKNav
         }
     }
     func hot(_ id:Int){
-        if guideWindow != nil {permissions();return}
         if id==0 {toggle();return}
         guard store.kits.indices.contains(id-1) else {return}
         remember()
@@ -195,7 +199,7 @@ final class Polka:NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKNav
         catch {warning = error.localizedDescription;if !panel.isVisible {toggle()} else {post(["errorText":warning])}}
     }
     func poll(){
-        if guideWindow != nil {refreshAccess();return}
+        checkAccess()
         do {
             if now-lastClean > 60000 {lastClean = now;try store.prune()}
             guard historyEnabled else {return}
@@ -240,8 +244,12 @@ final class Polka:NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKNav
         seq = board.changeCount
         let change = seq
         dismiss()
+        if autoEnabled && !AXIsProcessTrusted() {
+            offerPasteAccess()
+            return
+        }
         target?.activate(options:[])
-        guard let app = target, !app.isTerminated, autoEnabled, AXIsProcessTrusted() else {
+        guard let app = target, !app.isTerminated, autoEnabled else {
             manualHint()
             return
         }

@@ -24,10 +24,22 @@ extension Polka {
             try store.prune()
             var downloads:[Row] = []
             if !testing && downloadsEnabled && panel.isVisible {
-                do {downloads = try store.downloads()}
-                catch {warning = "Разрешите Polka доступ к «Загрузкам» в разделе «Файлы и папки»"}
+                if !downloadsChecked {probeDownloads()}
+                else if !downloadsDenied {
+                    do {downloads = try store.downloads()}
+                    catch {downloadsDenied = true}
+                }
             }
-            return ["ready":true,"clips":store.clips,"downloads":downloads,"privacy":store.privacy,"clipboardError":warning] as Row
+            return ["ready":true,"clips":store.clips,"downloads":downloads,"privacy":store.privacy,
+                    "clipboardError":warning,"manual":!autoEnabled,"folderDenied":downloadsEnabled && downloadsDenied,
+                    "folderOff":!downloadsEnabled,"historyOff":!historyEnabled] as Row
+        case "folder-settings":
+            guard !testing, downloadsDenied, downloadsEnabled else {return false}
+            let link = URL(string:"x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders")!
+            if !NSWorkspace.shared.open(link) {throw fail("Откройте «Конфиденциальность и безопасность», затем «Файлы и папки»")}
+            waitingForDownloads = true
+            dismiss()
+            return true
         case "settings-get":return settings
         case "settings-save":
             store.state["settings"] = m["settings"]
