@@ -8,6 +8,14 @@
 })();
 
 window.polkaAccess = state => {
+  let help = document.getElementById('paste-help');
+  if (state.pasteBlocked && !help) {
+    help = document.createElement('button');
+    help.id = 'paste-help';
+    help.textContent = 'Проверить доступ';
+    help.onclick = () => request('paste-info').catch(message);
+    document.getElementById('status').after(help);
+  } else if (!state.pasteBlocked) help?.remove();
   const rail = document.getElementById('downloads');
   if (state.folderDenied) {
     const button = document.createElement('button');

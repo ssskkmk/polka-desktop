@@ -30,9 +30,13 @@ extension Polka {
                     catch {downloadsDenied = true}
                 }
             }
-            return ["ready":true,"clips":store.clips,"downloads":downloads,"privacy":store.privacy,
+            let needsPaste = !testing && autoEnabled && requestedPaste && !CGPreflightPostEventAccess()
+            return ["pasteBlocked":needsPaste,"ready":true,"clips":store.clips,"downloads":downloads,"privacy":store.privacy,
                     "clipboardError":warning,"manual":!autoEnabled,"folderDenied":downloadsEnabled && downloadsDenied,
                     "folderOff":!downloadsEnabled,"historyOff":!historyEnabled] as Row
+        case "paste-info":
+            if !testing {DispatchQueue.main.async {self.pasteInfo()}}
+            return true
         case "folder-settings":
             guard !testing, downloadsDenied, downloadsEnabled else {return false}
             let link = URL(string:"x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders")!

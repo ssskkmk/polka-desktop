@@ -31,6 +31,7 @@ final class Polka:NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKNav
     var lastClean = now
     var loaded = false
     var waitingForPaste = false
+    var requestedPaste = false
     var downloadsChecked = false
     var waitingForDownloads = false
     var lastProbe:Double = 0
@@ -251,21 +252,22 @@ final class Polka:NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKNav
         seq = board.changeCount
         let change = seq
         dismiss()
-        if autoEnabled && !AXIsProcessTrusted() {
+        let route = pasteRoute(granted:autoEnabled && CGPreflightPostEventAccess())
+        if route == .request {
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.board.changeCount == change else {return}
-                self.offerPasteAccess()
+                self.requestPasteAccess()
             }
             return
         }
         target?.activate(options:[])
-        guard let app = target, !app.isTerminated, autoEnabled else {
+        guard let app = target, !app.isTerminated, route == .automatic else {
             manualHint()
             return
         }
         DispatchQueue.main.asyncAfter(deadline:.now()+0.28){
             guard self.board.changeCount==change else {return}
-            guard app.isActive else {self.manualHint();return}
+            guard app.isActive, self.autoEnabled, CGPreflightPostEventAccess() else {self.manualHint();return}
             for pressed in [true,false] {
                 let event = CGEvent(keyboardEventSource:nil,virtualKey:9,keyDown:pressed)
                 event?.flags = .maskCommand

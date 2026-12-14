@@ -20,7 +20,7 @@ for p in [ui/'panel.html',ui/'panel.js',ui/'customization.js']:
         s=s.replace(a,b)
     if p.name == "panel.js":
         s=s.replace("render('downloads',shelfItems.downloads);","render('downloads',shelfItems.downloads);window.polkaAccess(shelfItems);")
-        s=s.replace("else status(r.ready?", "else if(r.manual)status('Выберите карточку, затем нажмите ⌘V в нужном окне');else status(r.ready?")
+        s=s.replace("else status(r.ready?", "else if(r.pasteBlocked)status('Вставьте вручную через ⌘V');else if(r.manual)status('Выберите карточку, затем нажмите ⌘V в нужном окне');else status(r.ready?")
     p.write_text(s)
 PY
 cat > "$app/Contents/Info.plist" <<'PLIST'
@@ -31,7 +31,7 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>CFBundleExecutable</key><string>Polka</string>
 <key>CFBundleIdentifier</key><string>com.ssskkmk.polka.desktop</string>
 <key>CFBundleShortVersionString</key><string>2.0.0</string>
-<key>CFBundleVersion</key><string>11</string>
+<key>CFBundleVersion</key><string>12</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>LSUIElement</key><true/>

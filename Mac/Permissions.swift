@@ -1,6 +1,14 @@
 import Cocoa
 
+enum PasteRoute {case automatic, request, manual}
+
 extension Polka {
+    func pasteRoute(granted:Bool) -> PasteRoute {
+        if !autoEnabled {return .manual}
+        if granted {return .automatic}
+        return requestedPaste ? .manual : .request
+    }
+
     var downloadsEnabled:Bool { store.state["showDownloads"] as? Bool ?? true }
     var historyEnabled:Bool { store.state["historyEnabled"] as? Bool ?? true }
     var autoEnabled:Bool { store.state["autoPaste"] as? Bool ?? true }
@@ -16,6 +24,26 @@ extension Polka {
         }
         let item = menu.addItem(withTitle:"Настроить автовставку…",action:#selector(enablePaste),keyEquivalent:"")
         item.target = self
+        let info = menu.addItem(withTitle:"Проверить доступ к вставке…",action:#selector(pasteInfo),keyEquivalent:"")
+        info.target = self
+    }
+
+    @objc func pasteInfo() {
+        let granted = CGPreflightPostEventAccess()
+        let info = NSAlert()
+        info.messageText = granted ? "Отправка ⌘V разрешена" : "macOS не разрешает отправить ⌘V"
+        let path = Bundle.main.bundleURL.path
+        let hint = granted ? (autoEnabled ? "Откройте нужную папку в Finder и вызовите Полку через ⌥V." : "В меню Полки включите «Автоматическая вставка».") : "Если Polka уже включена, проверьте, что разрешение выдано этой копии. При необходимости уберите старую запись Polka кнопкой «−», добавьте текущую через «+» и перезапустите Полку. Пока можно вставлять вручную через ⌘V."
+        info.informativeText = hint + "\n\nЗапущена сборка 12\n" + path
+        info.addButton(withTitle:"Закрыть")
+        info.addButton(withTitle:"Показать в Finder")
+        if !granted {info.addButton(withTitle:"Настройки")}
+        NSApp.activate(ignoringOtherApps:true)
+        switch info.runModal() {
+        case .alertSecondButtonReturn: NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
+        case .alertThirdButtonReturn: enablePaste()
+        default: break
+        }
     }
 
     func setOption(_ key:String,_ enabled:Bool) {
@@ -37,33 +65,25 @@ extension Polka {
 
     @objc func enablePaste() {
         setOption("autoPaste",true)
-        if AXIsProcessTrusted() {waitingForPaste = false;showPanel()}
-        else {openAccessibility()}
+        if CGPreflightPostEventAccess() {waitingForPaste = false;showPanel()}
+        else {requestPasteAccess(openSettings:true)}
     }
 
-    func openAccessibility() {
+    func requestPasteAccess(openSettings:Bool = false) {
+        let first = !requestedPaste
+        requestedPaste = true
         waitingForPaste = true
         leavePanelAvailable()
+        post(["refresh":true])
+        if first && !openSettings {
+            // Let macOS register the running signed binary for keyboard events.
+            let allowed = CGRequestPostEventAccess()
+            if allowed || CGPreflightPostEventAccess() {acceptTrust(true)}
+            return
+        }
         let link = URL(string:"x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!
         if !NSWorkspace.shared.open(link) {
-            let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
-            _ = AXIsProcessTrustedWithOptions([key:true] as CFDictionary)
-        }
-    }
-
-    func offerPasteAccess() {
-        NSApp.activate(ignoringOtherApps:true)
-        let alert = NSAlert()
-        alert.messageText = "Разрешить Полке вставлять за вас?"
-        alert.informativeText = "Выбранное уже в буфере. В разделе «Универсальный доступ» включите Polka. Если её нет в списке, нажмите «+» и выберите Polka в «Программах». После проверки Полка откроется сама."
-        alert.addButton(withTitle:"Открыть настройки")
-        alert.addButton(withTitle:"Вставлять вручную ⌘V")
-        if alert.runModal() == .alertFirstButtonReturn {
-            if AXIsProcessTrusted() {waitingForPaste = false;showPanel()} else {openAccessibility()}
-        } else {
-            setOption("autoPaste",false)
-            target?.activate(options:[])
-            manualHint()
+            post(["errorText":"В настройках конфиденциальности проверьте доступ Polka к управлению Mac."])
         }
     }
 
@@ -77,7 +97,7 @@ extension Polka {
 
     func checkAccess() {
         guard waitingForPaste || waitingForDownloads else {return}
-        if waitingForPaste {acceptTrust(AXIsProcessTrusted())}
+        if waitingForPaste {acceptTrust(CGPreflightPostEventAccess())}
         if waitingForDownloads && downloadsDenied && downloadsEnabled && now-lastProbe > 1800 {probeDownloads()}
     }
 
@@ -126,6 +146,9 @@ extension Polka {
         showPanel()
         guard panel.isVisible else {throw fail("First launch")}
         dismiss()
+        guard pasteRoute(granted:false) == .request else {throw fail("Missing initial request")}
+        requestedPaste = true
+        guard pasteRoute(granted:false) == .manual, pasteRoute(granted:true) == .automatic else {throw fail("Permission loop")}
         waitingForPaste = true
         acceptTrust(false)
         guard waitingForPaste && !panel.isVisible else {throw fail("Premature access")}
@@ -137,7 +160,7 @@ extension Polka {
         guard !panel.isVisible else {throw fail("Repeated access")}
         store.state["autoPaste"] = false
         showPanel()
-        guard panel.isVisible && !autoEnabled else {throw fail("Manual mode")}
+        guard panel.isVisible && !autoEnabled && pasteRoute(granted:true) == .manual else {throw fail("Manual mode")}
         print("PASS: direct launch, denied, granted with warning, no repeat, manual mode")
     }
 
