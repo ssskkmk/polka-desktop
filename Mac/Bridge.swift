@@ -23,9 +23,9 @@ extension Polka {
         case "list":
             try store.prune()
             var downloads:[Row] = []
-            if !testing {
+            if !testing && downloadsEnabled && panel.isVisible {
                 do {downloads = try store.downloads()}
-                catch {warning = "Нет доступа к папке загрузок"}
+                catch {warning = "Разрешите Polka доступ к «Загрузкам» в разделе «Файлы и папки»"}
             }
             return ["ready":true,"clips":store.clips,"downloads":downloads,"privacy":store.privacy,"clipboardError":warning] as Row
         case "settings-get":return settings

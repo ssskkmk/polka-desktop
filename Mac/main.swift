@@ -30,6 +30,7 @@ final class Polka:NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKNav
     var layout:Row = [:]
     var lastClean = now
     var loaded = false
+    var openingSettings = false
     var warning = ""
     var dragEvent:NSEvent?
     func applicationDidFinishLaunching(_ note:Notification) {
@@ -42,11 +43,12 @@ final class Polka:NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKNav
                 status = NSStatusBar.system.statusItem(withLength:NSStatusItem.squareLength)
                 status.button?.image = NSImage(systemSymbolName:"tray.full",accessibilityDescription:"Полка файлов")
                 let menu = NSMenu()
-                for (title,action) in [("Открыть полку",#selector(toggle)),("Выход",#selector(quit))] {
+                for (title,action) in [("Открыть полку",#selector(toggle)),("Разрешения…",#selector(permissions)),("Выход",#selector(quit))] {
                     let it = menu.addItem(withTitle:title,action:action,keyEquivalent:"")
                     it.target = self
                 }
                 status.menu = menu
+                if !setupSeen {permissions()}
                 keys.callback = { [weak self] id in self?.hot(id) }
                 do {try bindings()} catch {warning = error.localizedDescription}
                 seq = board.changeCount
@@ -78,6 +80,7 @@ final class Polka:NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKNav
         } catch {if testing {print(error);exit(1)};NSAlert(error:error).runModal();NSApp.terminate(nil)}
     }
     func selfTest() throws {
+        try checkGuide()
         let t = try store.snapshot(Data("Полка".utf8),text:"Полка")
         try store.add([t])
         guard store.clips.count == 1, fm.fileExists(atPath:url(t).path) else {throw fail("Lost active snapshot")}
@@ -123,7 +126,7 @@ final class Polka:NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKNav
                     guard result.hasPrefix("[\"glass\",1,\"function\"") else {exit(1)}
                     self.web.evaluateJavaScript("el('templates-toggle').click()")
                     DispatchQueue.main.asyncAfter(deadline:.now()+1){
-                        self.web.evaluateJavaScript("templates.length === 1 && !el('templates-workspace').hidden && drawerOffset===0"){ok,_ in
+                        self.web.evaluateJavaScript("templates.length === 1 && !el('templates-workspace').hidden && drawerOffset===0 && getComputedStyle(document.documentElement).getPropertyValue('--mac-surface').trim().length>0"){ok,_ in
                             try? fm.removeItem(at:self.store.root)
                             if ok as? Bool == true {print("PASS: storage, WebKit, glass, clipboard card, templates");exit(0)}
                             exit(1)
@@ -131,7 +134,7 @@ final class Polka:NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKNav
                     }
                 }
             }
-        } else if !CommandLine.arguments.contains("--tray") {toggle()}
+        } else if !openingSettings && !CommandLine.arguments.contains("--tray") {toggle()}
     }
     func webView(_ view:WKWebView,decidePolicyFor action:WKNavigationAction,decisionHandler:@escaping(WKNavigationActionPolicy)->Void) {
         let ok = action.request.url?.standardizedFileURL == Bundle.main.resourceURL?.appendingPathComponent("ui/panel.html").standardizedFileURL
@@ -161,6 +164,7 @@ final class Polka:NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKNav
     @objc func quit(){NSApp.terminate(nil)}
     @objc func toggle(){
         guard loaded else {return}
+        openingSettings = false
         if panel.isVisible && panel.isKeyWindow {dismiss();return}
         remember()
         _ = resize()
@@ -233,15 +237,12 @@ final class Polka:NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKNav
         dismiss()
         target?.activate(options:[])
         guard let app = target, !app.isTerminated, AXIsProcessTrusted() else {
-            let alert = NSAlert()
-            alert.messageText = "Скопировано. Вставьте через ⌘V"
-            alert.informativeText = "Для автоматической вставки разрешите Полке универсальный доступ в системных настройках конфиденциальности."
-            alert.runModal()
-            target?.activate(options:[])
+            manualHint()
             return
         }
         DispatchQueue.main.asyncAfter(deadline:.now()+0.28){
-            guard app.isActive, self.board.changeCount==change else {return}
+            guard self.board.changeCount==change else {return}
+            guard app.isActive else {self.manualHint();return}
             for pressed in [true,false] {
                 let event = CGEvent(keyboardEventSource:nil,virtualKey:9,keyDown:pressed)
                 event?.flags = .maskCommand

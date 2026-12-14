@@ -9,14 +9,14 @@ bin="$app/Contents/MacOS"
 ui="$app/Contents/Resources/ui"
 mkdir -p "$bin" "$ui"
 cp -R extension/. "$ui/"
-cp Mac/mac.js "$ui/"
+cp Mac/mac.css Mac/mac.js "$ui/"
 python3 - "$ui" <<'PY'
 from pathlib import Path
 import sys
 ui=Path(sys.argv[1])
 for p in [ui/'panel.html',ui/'panel.js',ui/'customization.js']:
     s=p.read_text()
-    for a,b in [('Проводник','Finder'),('Ctrl+C','⌘C'),('Windows','macOS'),('Win+','⌘+'),('Alt+','⌥+'),('<script src="desktop.js">','<script src="mac.js"></script><script src="desktop.js">')]:
+    for a,b in [('<body>','<link rel="stylesheet" href="mac.css"><body>'),('Проводник','Finder'),('Ctrl+C','⌘C'),('Windows','macOS'),('Win+','⌘+'),('Alt+','⌥+'),('<script src="desktop.js">','<script src="mac.js"></script><script src="desktop.js">')]:
         s=s.replace(a,b)
     p.write_text(s)
 PY
@@ -28,7 +28,7 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>CFBundleExecutable</key><string>Polka</string>
 <key>CFBundleIdentifier</key><string>com.ssskkmk.polka.desktop</string>
 <key>CFBundleShortVersionString</key><string>2.0.0</string>
-<key>CFBundleVersion</key><string>9</string>
+<key>CFBundleVersion</key><string>10</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>LSUIElement</key><true/>
