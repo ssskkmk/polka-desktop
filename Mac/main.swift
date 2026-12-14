@@ -164,7 +164,12 @@ final class Polka:NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKNav
         guard loaded || m["ticket"] != nil else {return}
         web.callAsyncJavaScript("window.polkaReceive(payload)",arguments:["payload":m],in:nil,in:.page,completionHandler:nil)
     }
-    func dismiss(){panel.orderOut(nil);post(["winterVisible":false])}
+    func dismiss(){
+        waitingForPaste = false
+        waitingForDownloads = false
+        panel.orderOut(nil)
+        post(["winterVisible":false])
+    }
     @objc func quit(){NSApp.terminate(nil)}
     @objc func toggle(){
         guard loaded else {return}
@@ -173,6 +178,8 @@ final class Polka:NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKNav
         showPanel()
     }
     func showPanel(){
+        guard loaded else {return}
+        panel.level = .floating
         _ = resize()
         NSApp.activate(ignoringOtherApps:true)
         panel.makeKeyAndOrderFront(nil)
@@ -245,7 +252,10 @@ final class Polka:NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKNav
         let change = seq
         dismiss()
         if autoEnabled && !AXIsProcessTrusted() {
-            offerPasteAccess()
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.board.changeCount == change else {return}
+                self.offerPasteAccess()
+            }
             return
         }
         target?.activate(options:[])

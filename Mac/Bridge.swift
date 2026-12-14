@@ -38,7 +38,7 @@ extension Polka {
             let link = URL(string:"x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders")!
             if !NSWorkspace.shared.open(link) {throw fail("Откройте «Конфиденциальность и безопасность», затем «Файлы и папки»")}
             waitingForDownloads = true
-            dismiss()
+            leavePanelAvailable()
             return true
         case "settings-get":return settings
         case "settings-save":

@@ -43,6 +43,7 @@ extension Polka {
 
     func openAccessibility() {
         waitingForPaste = true
+        leavePanelAvailable()
         let link = URL(string:"x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!
         if !NSWorkspace.shared.open(link) {
             let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
@@ -66,7 +67,16 @@ extension Polka {
         }
     }
 
+    func leavePanelAvailable() {
+        panel.level = .normal
+        if !panel.isVisible {
+            panel.orderFront(nil)
+            post(["open":true,"enter":true,"winterVisible":true])
+        }
+    }
+
     func checkAccess() {
+        guard waitingForPaste || waitingForDownloads else {return}
         if waitingForPaste {acceptTrust(AXIsProcessTrusted())}
         if waitingForDownloads && downloadsDenied && downloadsEnabled && now-lastProbe > 1800 {probeDownloads()}
     }
@@ -78,7 +88,10 @@ extension Polka {
     }
 
     func applicationDidBecomeActive(_ notification:Notification) {
-        if !testing && loaded {checkAccess();if downloadsDenied && panel.isVisible {probeDownloads()}}
+        guard !testing && loaded else {return}
+        panel.level = .floating
+        checkAccess()
+        if downloadsDenied && panel.isVisible {probeDownloads()}
     }
 
     func applicationShouldHandleReopen(_ sender:NSApplication,hasVisibleWindows flag:Bool) -> Bool {
