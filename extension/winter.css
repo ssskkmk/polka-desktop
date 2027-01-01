@@ -14,12 +14,7 @@
 }
 #snowfall{display:none;pointer-events:none;position:fixed;inset:0;overflow:hidden;z-index:4;user-select:none}
 .winter #snowfall:not([hidden]){display:block}
-#snowfall span{position:absolute;top:-18px;color:#f5fbff;font-family:"Segoe UI Symbol",sans-serif;line-height:1;pointer-events:none;opacity:var(--alpha);animation:drifting-snow linear infinite}
+#snowfall span{position:absolute;top:-18px;color:#f5fbff;font-family:"Segoe UI Symbol",sans-serif;line-height:1;pointer-events:none;opacity:var(--alpha)}
 :root[data-theme=light] #snowfall span{color:#6794b9}
-@keyframes drifting-snow{
- 0%{transform:translate3d(0,0,0) rotate(0)}
- 45%{transform:translate3d(var(--drift),46vh,0) rotate(70deg)}
- 100%{transform:translate3d(0,calc(100vh + 36px),0) rotate(150deg)}
-}
 @media(prefers-reduced-motion:reduce){.winter #snowfall:not([hidden]){display:none}}
 @media(max-width:820px){body:not(.side-panel) .shortcut{display:none}}

@@ -18,20 +18,22 @@ public sealed class Bridge
  static Exception Error(string message)=>new InvalidOperationException(message);
  public Dictionary<string,object?>? Item(string path)
  {
-  if(!Path.IsPathFullyQualified(path)||!File.Exists(path))return null;
-  var info=new FileInfo(path);if((info.Attributes&FileAttributes.Directory)!=0)return null;
+  if(!Path.IsPathFullyQualified(path))return null;
+  var info=new FileInfo(path);if(!info.Exists||(info.Attributes&FileAttributes.Directory)!=0)return null;
   return new(){["path"]=Path.GetFullPath(path),["name"]=info.Name,["size"]=info.Length,["stamp"]=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()};
  }
  public void CleanCache()
  {
   Directory.CreateDirectory(Cache);
-  var files=Directory.EnumerateFiles(Cache).Where(path=>Path.GetFileName(path).StartsWith("Текст-",StringComparison.Ordinal)||Path.GetFileName(path).StartsWith("Снимок-",StringComparison.Ordinal)).Select(path=>new FileInfo(path)).OrderByDescending(info=>info.LastWriteTimeUtc).ToArray();
-  for(int i=0;i<files.Length;i++)try{if(i>=300||files[i].LastWriteTimeUtc<DateTime.UtcNow.AddMilliseconds(-History.Read().retentionMs))files[i].Delete();}catch(IOException){}catch(UnauthorizedAccessException){}
+  var expiry=DateTime.UtcNow.AddMilliseconds(-History.Read().retentionMs);
+  var files=new DirectoryInfo(Cache).EnumerateFiles().Where(info=>info.Name.StartsWith("Текст-",StringComparison.Ordinal)||info.Name.StartsWith("Снимок-",StringComparison.Ordinal)).OrderByDescending(info=>info.LastWriteTimeUtc).ToArray();
+  for(int i=0;i<files.Length;i++)try{if(i>=300||files[i].LastWriteTimeUtc<expiry)files[i].Delete();}catch(IOException){}catch(UnauthorizedAccessException){}
  }
  public Dictionary<string,object?> TextSnapshot(string text)
  {
   if(string.IsNullOrWhiteSpace(text))throw Error("Пустой текст.");
-  var bytes=Encoding.UTF8.GetBytes(text);if(bytes.Length>1048576)throw Error("Текст больше 1 МБ. Скопируйте меньший фрагмент.");
+  if(text.Length>1048576||Encoding.UTF8.GetByteCount(text)>1048576)throw Error("Текст больше 1 МБ. Скопируйте меньший фрагмент.");
+  var bytes=Encoding.UTF8.GetBytes(text);
   Directory.CreateDirectory(Cache);var path=Path.Combine(Cache,"Текст-"+Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant()+".txt");
   var temporary=path+"."+Guid.NewGuid()+".tmp";try{File.WriteAllBytes(temporary,bytes);File.Move(temporary,path,true);}finally{if(File.Exists(temporary))File.Delete(temporary);}
   var row=Item(path)!;row["kind"]="text";row["contentKind"]="text";row["mime"]="text/plain";row["preview"]=Prefix(text,600);row["name"]=Prefix(Regex.Replace(text.Trim(),@"\s+"," "),60);return row;

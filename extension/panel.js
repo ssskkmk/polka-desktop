@@ -33,8 +33,9 @@ function syncSelection(){
  el('selection-size').textContent=size([...selected.values()].reduce((sum,item)=>sum+(item.size||0),0));
  for(const row of cards){
   const checked=selected.has(itemKey(row.item));
-  row.check.checked=checked;row.card.classList.toggle('selected',checked);
-  row.btn.setAttribute('aria-label',(count?'Выбрать или снять выбор: ':!el('templates-workspace').hidden?'Добавить в шаблон: ':'Прикрепить: ')+row.item.name);
+  if(row.check.checked!==checked)row.check.checked=checked;row.card.classList.toggle('selected',checked);
+  const label=(count?'Выбрать или снять выбор: ':!el('templates-workspace').hidden?'Добавить в шаблон: ':'Прикрепить: ')+row.item.name;
+  if(row.btn.getAttribute('aria-label')!==label)row.btn.setAttribute('aria-label',label);
  }
 }
 function toggle(item){if(busy)return;const key=itemKey(item);selected.has(key)?selected.delete(key):selected.set(key,item);syncSelection()}
@@ -116,7 +117,24 @@ window.addEventListener('blur',()=>finishTemplateDrag());
 window.addEventListener('pagehide',()=>finishTemplateDrag());
 document.addEventListener('visibilitychange',()=>{if(document.hidden)finishTemplateDrag()});
 
+const previews=new WeakMap(),rails=new Map();
 function render(id,items){
+ let observer=rails.get(id);
+ if(!observer){
+  observer=new IntersectionObserver(entries=>{
+   for(const e of entries){
+    if(!e.isIntersecting||!e.target.isConnected)continue;
+    observer.unobserve(e.target);
+    const {thumb,path}=previews.get(e.target);
+    request('thumb',{path}).then(r=>{
+     if(!thumb.isConnected)return;
+     const img=new Image();img.draggable=false;img.src='data:image/png;base64,'+r.data;thumb.replaceChildren(img);
+    }).catch(()=>{});
+   }
+  },{root:el(id)});
+  rails.set(id,observer);
+ }
+ observer.disconnect();
  const rail=el(id);rail.replaceChildren();el(id+'-count').textContent=items.length;
  if(!items.length){const empty=document.createElement('span');empty.className='empty';empty.textContent=id==='clips'?'Скопируйте текст, фото или файл через Ctrl+C':'За выбранный период загрузок нет';rail.append(empty);return}
  for(const item of items){
@@ -134,7 +152,7 @@ function render(id,items){
   installTemplateDrag(btn,card,item);
   card.append(btn,choose,remove);rail.append(card);cards.add({item,card,btn,check});
   if(!isText&&['png','jpg','jpeg','gif','bmp'].includes(ext)&&item.size<16000000){
-   const observer=new IntersectionObserver(entries=>{if(entries.some(e=>e.isIntersecting)){observer.disconnect();request('thumb',{path:item.path}).then(r=>{const img=new Image();img.draggable=false;img.src='data:image/png;base64,'+r.data;thumb.replaceChildren(img)}).catch(()=>{})}},{root:rail});observer.observe(card);
+   previews.set(card,{thumb,path:item.path});observer.observe(card);
   }
  }
 }
@@ -175,7 +193,10 @@ async function load(){
   const r=await request('list').finally(()=>clearTimeout(loading));if(seq!==version||busy)return;
   const available=new Map([...r.clips,...r.downloads].map(item=>[itemKey(item),item]));
   for(const key of selected.keys()){if(!available.has(key))selected.delete(key);else selected.set(key,available.get(key))}
-  shelfItems=r;globalThis.attachBoxApplyPrivacy?.(r.privacy);renderShelf();
+  const unchanged=shelfItems&&JSON.stringify(r.clips)===JSON.stringify(shelfItems.clips)
+   &&JSON.stringify(r.downloads)===JSON.stringify(shelfItems.downloads);
+  shelfItems=r;globalThis.attachBoxApplyPrivacy?.(r.privacy);
+  if(!unchanged)renderShelf();else if(selected.size)syncSelection();
   if(r.clipboardError)message(Error(r.clipboardError));else status(r.ready?'':'Хранилище недоступно');
  }catch(e){message(e)}
 }
@@ -297,7 +318,13 @@ function renderTemplateList(){
   group.append(select,apply);list.append(group);
  }
 }
-async function loadTemplates(){templates=await request('template-list');renderTemplateList();return templates}
+async function loadTemplates(){
+ const next=await request('template-list');
+ if(!globalThis.templatesRendered||JSON.stringify(next)!==JSON.stringify(templates)){
+  templates=next;renderTemplateList();globalThis.templatesRendered=true;
+ }
+ return templates;
+}
 function addDraftFiles(files){
  if(busy||templateWorking)return;updateDraftFromFields();const exists=new Set(draft.files.map(fileIdentity));
  for(const item of files){if(!item?.name||(!item.path&&item.kind!=='template'))continue;const identity=fileIdentity(item);if(!exists.has(identity)){draft.files.push({...item,mime:item.mime||known[item.name.split('.').pop().toLowerCase()]||''});exists.add(identity)}}
@@ -341,7 +368,7 @@ el('template-delete').onclick=async()=>{
 };
 el('template-undo').onclick=async()=>{if(!lastDeleted||busy||templateWorking)return;try{templates=await request('template-restore',{id:lastDeleted});renderTemplateList();selectTemplate(templates.find(row=>row.id===lastDeleted));el('template-undo').hidden=true;lastDeleted=null;showTemplates(true);status('Шаблон восстановлен')}catch(e){message(e)}};
 chrome.storage?.onChanged?.addListener((changes,area)=>{if(area==='local'&&(changes.clips||changes.clipboardError||changes.privacy)&&!busy)load()});
-setInterval(()=>{if(!document.hidden)load()},60000);
+setInterval(()=>{if(globalThis.panelVisible!==false&&!document.hidden)load()},60000);
 async function initializePanel(){
  try{
   const initialError=new URLSearchParams(location.hash.slice(1).split('&').slice(1).join('&')).get('error');

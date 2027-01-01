@@ -32,7 +32,13 @@ internal sealed partial class Shelf:Form {
   Text="Полка файлов";FormBorderStyle=FormBorderStyle.None;ShowInTaskbar=false;
   StartPosition=FormStartPosition.Manual;TopMost=!test;BackColor=Color.FromArgb(43,45,48);
   if(test)Opacity=0;
-  if(File.Exists(StateFile))try{state=JsonNode.Parse(File.ReadAllText(StateFile))!.AsObject();}catch(JsonException){File.Copy(StateFile,StateFile+".broken",true);}
+  if(File.Exists(StateFile)){
+   try{state=ReadState(StateFile);}
+   catch(Exception e)when(e is JsonException or InvalidOperationException or FormatException or OverflowException){
+    File.Copy(StateFile,StateFile+"."+Guid.NewGuid()+".broken");
+    captureError="Не удалось прочитать историю. Копия повреждённого файла сохранена.";
+   }
+  }
   ResizePanel(Settings);Controls.Add(web);
   tray.ContextMenuStrip=new ContextMenuStrip();
   tray.ContextMenuStrip.Items.Add("Открыть полку",null,(_,_)=>OpenShelf());
@@ -115,13 +121,13 @@ internal sealed partial class Shelf:Form {
    if(test){try{await Test();}finally{Microsoft.Win32.Registry.CurrentUser.DeleteSubKey(testKey,false);}Close();return;}
    try{RegisterOpening(Settings["shortcut"]?.AsObject()??new JsonObject{["alt"]=true,["code"]="KeyV"});}
    catch(Exception ex){Post(new{errorText=ex.Message});tray.ShowBalloonTip(4000,Text,ex.Message,ToolTipIcon.Warning);}
-   RegisterTemplates();Hide();if(!trayOnly){EnterPanel();Post(new{errorText="Для вставки откройте нужное поле и вызовите полку горячей клавишей."});}
+   RegisterTemplates();Hide();if(trayOnly)Post(new{winterVisible=false});if(!trayOnly){EnterPanel();Post(new{errorText="Для вставки откройте нужное поле и вызовите полку горячей клавишей."});}
    var timer=new System.Windows.Forms.Timer{Interval=30000};
-   timer.Tick+=(_,_)=>{try{int n=Clips.Count;Prune();if(n!=Clips.Count){Save();if(Visible)Post(new{refresh=true});}}catch(IOException){}};
+   timer.Tick+=(_,_)=>{try{int n=Clips.Count;Prune();if(n!=Clips.Count){Save();if(Visible)Post(new{refresh=true});}}catch(Exception e)when(e is IOException or UnauthorizedAccessException){Post(new{errorText="Не удалось обновить историю. Проверьте доступ к папке."});}};
    timer.Start();FormClosed+=(_,_)=>timer.Dispose();
   }catch(Exception ex){
    if(test){File.WriteAllText("test-result.txt",ex.ToString());Environment.ExitCode=1;}
-   else MessageBox.Show(ex.Message,Text);
+   else MessageBox.Show(ex is WebView2RuntimeNotFoundException?"Для запуска Полки установите Microsoft Edge WebView2 Runtime.":ex.Message,Text);
    Close();
   }
  }
@@ -157,39 +163,60 @@ internal sealed partial class Shelf:Form {
  }
  async void Hotkey(int id){
   if(transferring)return;
-  if(id!=0&&id==opening){if(Visible&&!disappearing&&GetForegroundWindow()==Handle)await Dismiss();else OpenShelf();}
+  if(id!=0&&id==opening){if(Visible&&GetForegroundWindow()==Handle)await Dismiss();else OpenShelf();}
   else if(shortcuts.TryGetValue(id,out var row)){
    Remember();
    try{await Transfer(row["files"]!.AsArray(),false);}
    catch(Exception ex){tray.ShowBalloonTip(4000,Text,ex.Message,ToolTipIcon.Warning);}
   }
  }
+ [DllImport("user32.dll",CharSet=CharSet.Unicode)]static extern int GetClassName(IntPtr hwnd,System.Text.StringBuilder buffer,int length);
+ static bool IsFolder(IntPtr hwnd){
+  var name=new System.Text.StringBuilder(128);
+  GetClassName(hwnd,name,name.Capacity);
+  return name.ToString() is "CabinetWClass" or "ExploreWClass" or "Progman" or "WorkerW";
+ }
+ static (string[] files,string text) CollectItems(JsonArray items,bool asFiles){
+  var paths=new List<string>();var texts=new List<string>();long bytes=0;
+  foreach(var node in items){
+   var item=node!.AsObject();string path=Str(item,"path");
+   if(!File.Exists(path))throw new IOException("Файл перемещён или удалён.");
+   bytes+=new FileInfo(path).Length;if(bytes>256L*1024*1024)throw new Exception("Общий размер превышает 256 МБ.");
+   if(!asFiles&&(Str(item,"contentKind")=="text"||Str(item,"kind")=="text"))texts.Add(File.ReadAllText(path));
+   else paths.Add(path);
+  }
+  return (paths.ToArray(),string.Join(Environment.NewLine,texts));
+ }
  async Task Transfer(JsonArray items,bool drag){
   if(test||transferring||items.Count is <1 or >100)throw new Exception("Выберите от 1 до 100 элементов.");
   transferring=true;
   try{
-   var paths=new List<string>();var texts=new List<string>();long bytes=0;
-   foreach(var node in items){
-    var item=node!.AsObject();string path=Str(item,"path");
-    if(!File.Exists(path))throw new IOException("Файл перемещён или удалён.");
-    bytes+=new FileInfo(path).Length;if(bytes>256L*1024*1024)throw new Exception("Общий размер превышает 256 МБ.");
-    if(!drag&&Str(item,"contentKind")=="text")texts.Add(File.ReadAllText(path));else paths.Add(path);
-   }
+   var destination=target;
+   var destinationPid=targetPid;
+   var (paths,text)=CollectItems(items,drag);
+   if(!drag&&paths.Length>0&&text.Length>0&&IsFolder(destination))
+    (paths,text)=CollectItems(items,true);
    if(drag){
-    var data=new DataObject();data.SetData(DataFormats.FileDrop,paths.ToArray());
+    var data=new DataObject();data.SetData(DataFormats.FileDrop,paths);
     web.DoDragDrop(data,DragDropEffects.Copy);return;
    }
-   GetWindowThreadProcessId(target,out var pid);
-   if(target==0||pid!=targetPid||pid==Environment.ProcessId||pid==0)throw new Exception("Вызовите полку из нужного поля через горячую клавишу.");
+   GetWindowThreadProcessId(destination,out var pid);
+   if(destination==0||pid!=destinationPid||pid==Environment.ProcessId||pid==0)throw new Exception("Вызовите полку из нужного поля через горячую клавишу.");
    var active=GetForegroundWindow();
-   if(active!=Handle&&active!=target)throw new Exception("Активное окно изменилось. Повторите вызов полки.");
-   await Dismiss(true);
-   if(GetForegroundWindow()!=target)SetForegroundWindow(target);
-   for(int i=0;i<15&&GetForegroundWindow()!=target;i++)await Task.Delay(20);
+   if(active!=Handle&&active!=destination)throw new Exception("Активное окно изменилось. Повторите вызов полки.");
+   await Dismiss();
+   if(GetForegroundWindow()!=destination)SetForegroundWindow(destination);
+   for(int i=0;i<15&&GetForegroundWindow()!=destination;i++)await Task.Delay(20);
    await Task.Delay(80);
-   for(int i=0;i<70&&NativePaste.ModifiersDown()&&GetForegroundWindow()==target;i++)await Task.Delay(20);
-   paste.Insert(target,paths.ToArray(),string.Join(Environment.NewLine,texts));
-  }catch{if(!Visible){EnterPanel();}throw;}
+   for(int i=0;i<70&&NativePaste.ModifiersDown()&&GetForegroundWindow()==destination;i++)await Task.Delay(20);
+   await paste.InsertAsync(destination,paths,text);
+  }catch{
+   if(!Visible){
+    if(GetForegroundWindow()==target)EnterPanel();
+    else tray.ShowBalloonTip(4500,Text,"Окно сменилось. Проверьте черновик перед повторной вставкой.",ToolTipIcon.Warning);
+   }
+   throw;
+  }
   finally{transferring=false;}
  }
 }

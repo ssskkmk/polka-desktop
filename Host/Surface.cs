@@ -29,7 +29,7 @@ internal sealed partial class Shelf {
  string design="glass",theme="dark";
  Rectangle destination;
  int motionId,corner;
- bool disappearing;
+
  int inset,drawerHeight;
  (int,int,int,int) lastClip;
  protected override CreateParams CreateParams{
@@ -70,7 +70,7 @@ internal sealed partial class Shelf {
   ClipWindow();
   var previous=destination;destination=next;
   if(previous==next){SyncShadow();return;}
-  ++motionId;disappearing=false;
+  ++motionId;
   Bounds=next;
   if(ready&&Visible&&previous.Location!=next.Location&&!m.ContainsKey("expanded"))Post(new{enter=true});
  }
@@ -80,41 +80,34 @@ internal sealed partial class Shelf {
   box.Offset(placement=="center"?0:placement=="left"?-delta:delta,placement=="center"?delta:0);
   return box;
  }
- async Task Animate(Rectangle from,Rectangle to,int ms,bool exit){
+ async Task Animate(Rectangle from,Rectangle to,int ms){
   int token=++motionId;
   var watch=Stopwatch.StartNew();
   while(true){
    if(token!=motionId||IsDisposed||Disposing)return;
    double t=Math.Min(1,watch.Elapsed.TotalMilliseconds/(double)ms);
-   double k=exit?t*t*(2-t):1-Math.Pow(1-t,3.4);
+   double k=1-Math.Pow(1-t,3.4);
    int Mix(int a,int b)=>(int)Math.Round(a+(b-a)*k);
    Bounds=new Rectangle(Mix(from.X,to.X),Mix(from.Y,to.Y),Mix(from.Width,to.Width),Mix(from.Height,to.Height));
    if(t>=1)break;
-   await Task.Delay(10);
+   await Task.Delay(16);
   }
 
-  if(exit){Hide();Bounds=destination;disappearing=false;}
+
  }
  void EnterPanel(){
-  bool reverse=disappearing;
-  ++motionId;disappearing=false;
+
+  ++motionId;
   bool animate=Motion;
-  if(!reverse)Bounds=animate?OffsetBounds(36):destination;
+  Bounds=animate?OffsetBounds(14):destination;
   Show();Activate();SetForegroundWindow(Handle);web.Focus();SyncShadow();
   Post(new{open=true,enter=true});
-  if(animate)_=Animate(Bounds,destination,360,false);
+  if(animate)_=Animate(Bounds,destination,155);
  }
- Task Dismiss(bool quick=false){
-  if(!Visible||disappearing)return Task.CompletedTask;
-  if(!Motion){++motionId;Hide();Bounds=destination;return Task.CompletedTask;}
-  disappearing=true;Post(new{leave=true,quick});
-  return Animate(Bounds,OffsetBounds(quick?14:32),quick?135:225,true);
+ Task Dismiss(){
+  ++motionId;
+  Hide();
+  Bounds=destination;
+  return Task.CompletedTask;
  }
 }
-
-
-
-
-
-
-

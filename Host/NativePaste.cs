@@ -12,6 +12,8 @@ internal sealed class NativePaste : IDisposable
  public const string InternalFormat="ru.attachbox.internal-paste.v1";
  [DllImport("user32.dll")]static extern IntPtr GetForegroundWindow();
  [DllImport("user32.dll")]static extern IntPtr GetClipboardOwner();
+ [DllImport("user32.dll")]static extern bool OpenClipboard(IntPtr owner);
+ [DllImport("user32.dll")]static extern bool CloseClipboard();
  [DllImport("user32.dll")]static extern bool IsClipboardFormatAvailable(uint format);
  [DllImport("user32.dll",CharSet=CharSet.Unicode)]static extern uint RegisterClipboardFormat(string name);
  [DllImport("user32.dll")]static extern uint GetWindowThreadProcessId(IntPtr hwnd,out uint pid);
@@ -59,29 +61,72 @@ internal sealed class NativePaste : IDisposable
    }
  }
  public static bool ModifiersDown()=>new[]{0x10,0x11,0x12,0x5B,0x5C}.Any(k=>(GetAsyncKeyState(k)&0x8000)!=0);
- public void Insert(IntPtr target,string[] files,string text){
+ // A clipboard advertises alternative representations. Many editors choose
+ // just one. Give the draft its own paste before attaching the media.
+ internal DataObject[] Prepare(string[] files,string text){
+  var result=new List<DataObject>(2);
+  if(text.Length>0){
+   var draft=new DataObject();AddFormats(draft,Array.Empty<string>(),text);result.Add(draft);
+  }
+  if(files.Length>0){
+   var attachments=new DataObject();AddFormats(attachments,files,"");result.Add(attachments);
+  }
+  if(result.Count==0)throw new InvalidOperationException("Нет данных для вставки.");
+  return result.ToArray();
+ }
+ public async Task InsertAsync(IntPtr target,string[] files,string text){
   Tick();
   if(session!=null)throw new InvalidOperationException("Дождитесь завершения предыдущей вставки.");
   window=target;
   if(window==0)throw new InvalidOperationException("Выберите поле и вызовите полку горячей клавишей.");
   CheckFocus();
-  string id=Guid.NewGuid().ToString();session=id;sent=false;expires=DateTime.UtcNow.AddSeconds(10);
+  string id=Guid.NewGuid().ToString();session=id;written=0;sent=false;expires=DateTime.UtcNow.AddSeconds(15);
+  bool partial=false;
   try{
-   var data=new DataObject();WriteMarker(data,"pending:"+id);
-   var exclude=new MemoryStream(BitConverter.GetBytes(1));owned.Add(exclude);data.SetData("ExcludeClipboardContentFromMonitorProcessing",false,exclude);
-   AddFormats(data,files,text);
-   uint originalSequence=GetClipboardSequenceNumber();previous=Snapshot();
-   if(GetClipboardSequenceNumber()!=originalSequence)throw new InvalidOperationException("Буфер изменился во время подготовки. Повторите вставку.");CheckFocus();
-   Clipboard.SetDataObject(data,true,3,25);written=GetClipboardSequenceNumber();sequences.Remember(written);
-   CheckFocus();sent=true;restoreAt=DateTime.UtcNow.AddSeconds(5);
-   var inputs=new[]{Key(0x11,false),Key(0x56,false),Key(0x56,true),Key(0x11,true)};
-   if(SendInput((uint)inputs.Length,inputs,Marshal.SizeOf<INPUT>())!=inputs.Length){
-    // Ensure an interrupted native call cannot leave our modifiers held down.
-    SendInput(2,new[]{Key(0x56,true),Key(0x11,true)},Marshal.SizeOf<INPUT>());
-    throw new InvalidOperationException("Windows не разрешила вставку. Запускайте целевую программу без прав администратора.");
+   uint expected=GetClipboardSequenceNumber();
+   var steps=Prepare(files,text);
+   previous=Snapshot();
+   for(int i=0;i<steps.Length;i++){
+    if(i>0){
+     partial=true;
+     await Task.Delay(420);
+    }
+    if(session!=id||DateTime.UtcNow>=expires)throw new InvalidOperationException("Время вставки истекло.");
+    CheckFocus();
+    var data=steps[i];
+    WriteMarker(data,"pending:"+id);
+    var exclude=new MemoryStream(BitConverter.GetBytes(1));owned.Add(exclude);
+    data.SetData("ExcludeClipboardContentFromMonitorProcessing",false,exclude);
+    if(GetClipboardSequenceNumber()!=expected)throw new InvalidOperationException("Буфер обмена изменился.");
+    Clipboard.SetDataObject(data,true,3,25);
+    written=expected=GetClipboardSequenceNumber();sequences.Remember(written);
+    // Give clipboard listeners a chance to release their read locks.
+    await Task.Delay(65);
+    for(int attempt=0;;attempt++){
+     if(session!=id||GetClipboardSequenceNumber()!=expected)
+      throw new InvalidOperationException("Буфер обмена изменился.");
+     CheckFocus();
+     if(OpenClipboard(IntPtr.Zero)){CloseClipboard();break;}
+     if(attempt>=10)throw new InvalidOperationException("Буфер обмена занят. Повторите вставку.");
+     await Task.Delay(25);
+    }
+    if(GetClipboardSequenceNumber()!=expected)throw new InvalidOperationException("Буфер обмена изменился.");
+    CheckFocus();
+    PasteKeys();
    }
-   restoreAt=DateTime.UtcNow.AddMilliseconds(1350);
-  }catch{Restore();throw;}
+   sent=true;restoreAt=DateTime.UtcNow.AddMilliseconds(1350);
+  }catch(Exception ex){
+   if(session==id)Restore();
+   if(partial)throw new InvalidOperationException("Текст мог уже вставиться. Проверьте черновик и прикрепите файлы отдельно. "+ex.Message,ex);
+   throw;
+  }
+ }
+ static void PasteKeys(){
+  var inputs=new[]{Key(0x11,false),Key(0x56,false),Key(0x56,true),Key(0x11,true)};
+  if(SendInput((uint)inputs.Length,inputs,Marshal.SizeOf<INPUT>())!=inputs.Length){
+   SendInput(2,new[]{Key(0x56,true),Key(0x11,true)},Marshal.SizeOf<INPUT>());
+   throw new InvalidOperationException("Windows не разрешила вставку. Запускайте целевую программу без прав администратора.");
+  }
  }
  static INPUT Key(ushort vk,bool up)=>new(){type=1,data=new UNION{key=new KEYBDINPUT{vk=vk,flags=up?2u:0}}};
  void CheckFocus(){
@@ -115,14 +160,14 @@ internal sealed class NativePaste : IDisposable
  void Restore(){
   bool complete=false;
   try{
-   if(previous==null){complete=true;return;}
-   var current=Clipboard.GetDataObject();
-   bool own=ClipboardSequenceGuard.MayRestore(GetClipboardSequenceNumber(),written)||ReadMarker(current)=="pending:"+session;
+   if(previous==null||written==0){complete=true;return;}
+   bool own=ClipboardSequenceGuard.MayRestore(GetClipboardSequenceNumber(),written);
    if(!own){complete=true;return;} // Preserve a genuine newer user copy.
    WriteMarker(previous,"restored:"+session);
    var exclude=new MemoryStream(BitConverter.GetBytes(1));owned.Add(exclude);previous.SetData("ExcludeClipboardContentFromMonitorProcessing",false,exclude);
+   if(GetClipboardSequenceNumber()!=written){complete=true;return;}
    Clipboard.SetDataObject(previous,true,3,25);sequences.Remember(GetClipboardSequenceNumber());complete=true;
-  }catch(ExternalException){restoreAt=DateTime.UtcNow.AddMilliseconds(200);}
+  }catch(ExternalException){sent=true;restoreAt=DateTime.UtcNow.AddMilliseconds(200);}
   finally{if(complete){previous=null;session=null;sent=false;foreach(var value in owned)value.Dispose();owned.Clear();}}
  }
  public void Dispose(){Restore();foreach(var value in owned)value.Dispose();owned.Clear();}

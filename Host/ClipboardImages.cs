@@ -1,6 +1,5 @@
 using AttachBox;
 using System.Runtime.InteropServices;
-using System.Text;
 
 internal sealed class ClipboardImageReadException(string message):InvalidOperationException(message);
 
@@ -9,35 +8,38 @@ internal static class ClipboardImages
  [DllImport("user32.dll")]static extern bool OpenClipboard(IntPtr owner);
  [DllImport("user32.dll")]static extern bool CloseClipboard();
  [DllImport("user32.dll")]static extern IntPtr GetClipboardData(uint format);
- [DllImport("user32.dll")]static extern uint EnumClipboardFormats(uint previous);
- [DllImport("user32.dll",CharSet=CharSet.Unicode)]static extern int GetClipboardFormatName(uint format,StringBuilder name,int length);
  [DllImport("user32.dll",CharSet=CharSet.Unicode)]static extern uint RegisterClipboardFormat(string name);
  [DllImport("kernel32.dll")]static extern UIntPtr GlobalSize(IntPtr data);
  [DllImport("kernel32.dll")]static extern IntPtr GlobalLock(IntPtr data);
  [DllImport("kernel32.dll")]static extern bool GlobalUnlock(IntPtr data);
  static Bitmap Copy(Image image){if((long)image.Width*image.Height>40000000)throw new InvalidOperationException("Разрешение изображения слишком велико.");return new Bitmap(image);}
+ [DllImport("user32.dll")]static extern uint GetClipboardSequenceNumber();
+ [DllImport("user32.dll")]static extern bool IsClipboardFormatAvailable(uint format);
+ static readonly uint[] encoded=ClipboardImageFormats.Encoded.Select(RegisterClipboardFormat).ToArray();
  public static Image? ReadNative(uint sequence,out bool imageOffered){
-  imageOffered=false;
-  if(!OpenClipboard(IntPtr.Zero))throw new ExternalException("Буфер занят.");
-  try{
-   var formats=new List<object>();var available=new HashSet<uint>();uint current=0;int count=0;
-   while((current=EnumClipboardFormats(current))!=0&&count++<128){available.Add(current);var name=new StringBuilder(256);GetClipboardFormatName(current,name,name.Capacity);formats.Add(new {id=current,name=name.ToString()});}
-   ClipboardTrace.Write(sequence,"native_formats",formats);
-   Exception? invalid=null;
-   // Telegram PhotoMedia::setToClipboard explicitly publishes image/jpeg.
-   // Read the original HGLOBAL bytes, without WinForms/OLE type conversion.
-   foreach(string format in ClipboardImageFormats.Encoded){
-    uint id=RegisterClipboardFormat(format);imageOffered|=available.Contains(id);var bytes=RawOpen(id);if(bytes==null)continue;
-    try{using var stream=new MemoryStream(bytes);using var image=Image.FromStream(stream);var result=Copy(image);ClipboardTrace.Write(sequence,"image_decoded",new {format,bytes=bytes.Length,width=result.Width,height=result.Height});return result;}
-    catch(Exception e)when(e is ArgumentException or InvalidOperationException or NotSupportedException){invalid=e;ClipboardTrace.Write(sequence,"format_decode_failed",new {format,errorType=e.GetType().Name});}
+  imageOffered=IsClipboardFormatAvailable(2);
+  foreach(uint format in encoded.Concat(new uint[]{17,8})){
+   if(format==0||!IsClipboardFormatAvailable(format))continue;
+   imageOffered=true;
+   // Only acquire the native bytes while the system clipboard is locked.
+   byte[]? bytes;
+   if(!OpenClipboard(IntPtr.Zero))throw new ExternalException("Буфер занят.");
+   try{
+    if(GetClipboardSequenceNumber()!=sequence)throw new ExternalException("Буфер изменился.");
+    bytes=RawOpen(format);
+   }finally{CloseClipboard();}
+   if(bytes==null)continue;
+   try{
+    using var stream=new MemoryStream(format is 17 or 8?ClipboardBitmap.ToBmp(bytes):bytes);
+    using var image=Image.FromStream(stream);
+    var result=Copy(image);
+    ClipboardTrace.Write(sequence,"image_decoded",new {format,bytes=bytes.Length,width=result.Width,height=result.Height});
+    return result;
+   }catch(Exception e)when(e is ArgumentException or InvalidOperationException or NotSupportedException){
+    ClipboardTrace.Write(sequence,"format_decode_failed",new {format,errorType=e.GetType().Name});
    }
-   foreach(uint format in new uint[]{17,8}){
-    imageOffered|=available.Contains(format);var bytes=RawOpen(format);if(bytes==null)continue;
-    try{using var stream=new MemoryStream(ClipboardBitmap.ToBmp(bytes));using var image=Image.FromStream(stream);var result=Copy(image);ClipboardTrace.Write(sequence,"image_decoded",new {format,bytes=bytes.Length,width=result.Width,height=result.Height});return result;}
-    catch(Exception e)when(e is ArgumentException or InvalidOperationException or NotSupportedException){invalid=e;ClipboardTrace.Write(sequence,"format_decode_failed",new {format,errorType=e.GetType().Name});}
-   }
-   imageOffered|=available.Contains(2)||invalid!=null;return null;
-  }finally{CloseClipboard();}
+  }
+  return null;
  }
  // Last compatibility fallback for CF_BITMAP handles or managed data objects.
  public static Image? ReadManaged(IDataObject data){

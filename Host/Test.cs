@@ -16,6 +16,13 @@ internal sealed partial class Shelf {
    await web.CoreWebView2.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,f);
   }
   await Check("shelfItems?.ready");
+  await Check("document.querySelector('#clips .empty') && document.querySelector('#downloads .empty')");
+  await web.ExecuteScriptAsync("window.testList=request;request=(op,args)=>op==='list'?new Promise(r=>window.finishTest=r):testList(op,args);load()");
+  await Check("el('status').textContent.includes('Обновляю')");
+  await web.ExecuteScriptAsync("request=testList;finishTest(shelfItems)");
+  await Check("!el('status').textContent.includes('Обновляю')");
+  Send(new{clipboardError="Буфер обмена занят"});
+  await Check("document.body.classList.contains('error') && el('status').textContent.includes('занят')");
   await Check("document.documentElement.dataset.design==='glass'");
   if(design!="glass"||corner!=22)throw new Exception("Default glass theme");
   RegisterOpening(new JsonObject{["alt"]=true,["shift"]=true,["ctrl"]=true,["code"]="KeyV"});
@@ -28,8 +35,15 @@ internal sealed partial class Shelf {
   Send(new{clips=new[]{clip,bridge.Item(sample)}});
   await Check("document.querySelectorAll('#clips .card').length===2");
   await Check("document.querySelectorAll('#downloads .card').length===2");
+  await web.ExecuteScriptAsync("window.firstTestCard=el('clips').firstChild;window.reloaded=false;load().then(()=>window.reloaded=true)");
+  await Check("reloaded && firstTestCard===el('clips').firstChild && !document.body.classList.contains('error')");
+  await web.ExecuteScriptAsync("document.querySelectorAll('#clips input').forEach(x=>x.click())");
+  await Check("selected.size===2 && !el('send').disabled");
+  await web.ExecuteScriptAsync("el('deselect').click()");
+  await Check("selected.size===0");
   var image=Path.Combine(Program.Data,"sample.png");
   using(var bmp=new Bitmap(12,12))bmp.Save(image,System.Drawing.Imaging.ImageFormat.Png);
+  TestMixed(image);
   var data=new DataObject();paste.AddFormats(data,new[]{image},"проверка");
   if(!data.ContainsImage()||!data.ContainsFileDropList()||!data.ContainsText(TextDataFormat.Html)||data.GetText()!="проверка")throw new Exception("Formats");
   await web.ExecuteScriptAsync("document.querySelector('[data-design=ide]').click()");
@@ -111,12 +125,11 @@ internal sealed partial class Shelf {
   await web.ExecuteScriptAsync("el('panel-scale').value='100';el('panel-scale').dispatchEvent(new Event('change'))");
   await Check("Math.abs(parseFloat(document.documentElement.style.zoom)-1)<.001");
 
-  var close=Dismiss();
-  await Task.Delay(55);
-  ++motionId;disappearing=false;
-  await Animate(Bounds,destination,180,false);
-  await close;
-  if(!Visible||Bounds!=destination)throw new Exception("Interrupted animation");
+  var entering=Animate(OffsetBounds(14),destination,155);
+  await Task.Delay(45);
+  await Dismiss();await entering;
+  if(Visible||Bounds!=destination)throw new Exception("Interrupted animation");
+  Show();
   Post(new{enter=true});
   await web.ExecuteScriptAsync("document.querySelector('[data-design=ide]').click()");
   await Check("document.documentElement.dataset.design==='ide'");
@@ -161,7 +174,8 @@ internal sealed partial class Shelf {
   if(copies.Length!=2||copies.Any(f=>!File.Exists(f)||File.ReadAllText(f)!=File.ReadAllText(Path.Combine(directory,Path.GetFileName(f)))))throw new Exception("Saved kit");
   var batch=new DataObject();paste.AddFormats(batch,copies,"");
   if(batch.GetFileDropList().Count!=2||kit["shortcut"]!["code"]!.GetValue<string>()!="Digit1")throw new Exception("Kit formats");
-  File.WriteAllText("test-result.txt","PASS saved file kit / winter / startup position / startup / splitter / motion / glass / Ctrl+Shift+Alt+V registration / formats / UI / history / templates / layout / retention / clear");
+  await StressChecks();
+  File.WriteAllText("test-result.txt","PASS mixed paste / template captions / folder / empty / loading / error recovery / reuse / selection / 300 files / 4K PNG / limits / expiry / persistence / saved file kit / winter / startup position / startup / splitter / motion / glass / Ctrl+Shift+Alt+V registration / formats / UI / history / templates / layout / retention / clear");
  }
 }
 
